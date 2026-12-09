@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img">
+  <title>pySusie</title>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d222c"/>
+      <stop offset="100%" stop-color="#133845"/>
+    </linearGradient>
+    <linearGradient id="bar1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3cc4aa"/>
+      <stop offset="100%" stop-color="#228b79"/>
+    </linearGradient>
+    <linearGradient id="bar2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#53d6bc"/>
+      <stop offset="100%" stop-color="#299d88"/>
+    </linearGradient>
+    <linearGradient id="bar3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#74ecd4"/>
+      <stop offset="100%" stop-color="#32b29b"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="192" height="192" rx="36" fill="url(#bg)"/>
+  <path d="M 70 56 V 43 Q 70 35 78 35 H 122 Q 130 35 130 43 V 56" fill="none" stroke="#f7b267" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="38" y="118" width="22" height="48" rx="11" fill="url(#bar1)"/>
+  <rect x="72" y="88" width="22" height="78" rx="11" fill="url(#bar2)"/>
+  <rect x="106" y="68" width="22" height="98" rx="11" fill="url(#bar3)"/>
+  <rect x="140" y="108" width="22" height="58" rx="11" fill="url(#bar1)"/>
+</svg>

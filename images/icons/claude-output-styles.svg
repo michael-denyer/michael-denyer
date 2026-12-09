@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img">
+  <title>Claude output styles</title>
+  <rect x="1" y="1" width="46" height="46" rx="12" fill="#b83a4b"/>
+  <circle cx="13.5" cy="15.5" r="3.5" fill="#14171c"/>
+  <g fill="none" stroke="#fbf3e4" stroke-width="4" stroke-linecap="round">
+    <path d="M22 15.5h15M11 24h26M11 32.5h18"/>
+  </g>
+</svg>
