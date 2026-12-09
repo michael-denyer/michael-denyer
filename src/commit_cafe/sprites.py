@@ -339,7 +339,7 @@ def chalkboard(lines: list[str], palette: dict[str, str]) -> str:
     title = (
         f'<text x="0" y="48" text-anchor="middle" font-family="Georgia, serif" '
         f'font-size="36" font-weight="600" letter-spacing="2" fill="{palette["chalk_text"]}">'
-        f'THE COMMIT CAFÉ</text>'
+        f"THE COMMIT CAFÉ</text>"
     )
     rows = "".join(
         f'<text x="0" y="{86 + i * 26}" text-anchor="middle" '
@@ -393,7 +393,7 @@ def activity_stage(palette: dict[str, str]) -> str:
         f'<text x="133" y="37" text-anchor="middle" '
         f'font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" '
         f'letter-spacing="1.5" fill="{palette["chalk_text"]}">'
-        f'LIVE ACTIVITY</text>'
+        f"LIVE ACTIVITY</text>"
     )
 
 

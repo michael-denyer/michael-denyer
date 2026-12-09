@@ -97,7 +97,7 @@ def test_dog_shows_pr_number():
     dog = dog_at_door(87, more_count=2, palette=DAY)
     assert "PR #87" in dog
     assert "+2 waiting" in dog
-    assert 'translate(0 -306)' in dog
+    assert "translate(0 -306)" in dog
     assert "deliveries welcome" in dog_at_door(None, more_count=0, palette=DAY)
 
 
