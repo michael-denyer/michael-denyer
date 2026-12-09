@@ -3,6 +3,7 @@
 import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -163,14 +164,20 @@ def fetch_state(username: str, token: str) -> CafeState:
         Populated CafeState ready for rendering.
     """
     now = datetime.now(UTC)
-    repos = _get(f"/users/{username}/repos", token, params={"sort": "pushed", "per_page": 100})
-    public = [r for r in repos if not r["fork"] and not r["private"]]
+    quoted_user = quote(username, safe="")
+    repos = _get(f"/users/{quoted_user}/repos", token, params={"sort": "pushed", "per_page": 100})
+    public = [
+        r
+        for r in repos
+        if not r["fork"] and not r.get("private", False) and r.get("visibility") in (None, "public")
+    ]
     roster = public[:ROSTER_SIZE]
 
     cats: list[RepoCat] = []
     lang_totals: dict[str, int] = {}
     for repo in roster:
-        commits = _get(f"/repos/{username}/{repo['name']}/commits", token, params={"per_page": 1})
+        quoted_repo = quote(repo["name"], safe="")
+        commits = _get(f"/repos/{quoted_user}/{quoted_repo}/commits", token, params={"per_page": 1})
         if not commits:
             raise RuntimeError(f"repo {repo['name']} has no commits; cannot place it in the cafe")
         committed = datetime.fromisoformat(
@@ -184,7 +191,7 @@ def fetch_state(username: str, token: str) -> CafeState:
                 last_commit_age_hours=(now - committed).total_seconds() / 3600,
             )
         )
-        for lang, size in _get(f"/repos/{username}/{repo['name']}/languages", token).items():
+        for lang, size in _get(f"/repos/{quoted_user}/{quoted_repo}/languages", token).items():
             lang_totals[lang] = lang_totals.get(lang, 0) + size
 
     total = sum(lang_totals.values()) or 1
@@ -194,7 +201,9 @@ def fetch_state(username: str, token: str) -> CafeState:
     )[:5]
 
     search = _get(
-        "/search/issues", token, params={"q": f"is:pr is:open user:{username}", "per_page": 30}
+        "/search/issues",
+        token,
+        params={"q": f"is:pr is:open is:public user:{username}", "per_page": 30},
     )
     open_prs = [
         PrInfo(number=item["number"], repo=item["repository_url"].rsplit("/", 1)[-1])
@@ -203,7 +212,7 @@ def fetch_state(username: str, token: str) -> CafeState:
 
     streak_days, commits_today = _fetch_streak(username, token, now.date())
 
-    user = _get(f"/users/{username}", token)
+    user = _get(f"/users/{quoted_user}", token)
     state = CafeState(
         username=username,
         cats=cats,

@@ -25,7 +25,9 @@ _EYES = ["#3f7a3a", "#c9a24a", "#4a7a9c", "#8a5f9c"]
 
 
 def _digest(name: str, salt: bytes = b"") -> int:
-    return int.from_bytes(hashlib.sha1(name.encode() + salt).digest()[:4], "big")
+    return int.from_bytes(
+        hashlib.sha1(name.encode() + salt, usedforsecurity=False).digest()[:4], "big"
+    )
 
 
 def coat_for(name: str) -> Coat:

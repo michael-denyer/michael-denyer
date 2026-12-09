@@ -43,7 +43,7 @@ class CafeState(BaseModel):
 
 
 def _name_digest(name: str) -> int:
-    return int.from_bytes(hashlib.sha1(name.encode()).digest()[:4], "big")
+    return int.from_bytes(hashlib.sha1(name.encode(), usedforsecurity=False).digest()[:4], "big")
 
 
 def assign_poses(cats: list[RepoCat]) -> list[Pose]:

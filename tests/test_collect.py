@@ -198,3 +198,70 @@ def test_fetch_state_assembles_cafe_state(fake_api):
     assert 0.79 < state.top_languages[0][1] < 0.81
     assert state.streak_days == 2
     assert state.commits_today == 3
+
+
+def test_fetch_state_restricts_to_public_prs_and_repos_and_encodes_paths(monkeypatch):
+    recorded: list[tuple[str, dict | None]] = []
+
+    def fake_get(path, token, params=None):
+        recorded.append((path, params))
+        if path == "/users/user%2F..%2Fevil/repos":
+            return [
+                {
+                    "name": "repo/with spaces?x=1#frag",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "public",
+                    "stargazers_count": 7,
+                },
+                {
+                    "name": "secret-private-flag",
+                    "fork": False,
+                    "private": True,
+                    "visibility": "public",
+                    "stargazers_count": 100,
+                },
+                {
+                    "name": "secret-internal-visibility",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "internal",
+                    "stargazers_count": 200,
+                },
+                {
+                    "name": "secret-private-visibility",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "private",
+                    "stargazers_count": 300,
+                },
+            ]
+        if path == "/repos/user%2F..%2Fevil/repo%2Fwith%20spaces%3Fx%3D1%23frag/commits":
+            return [
+                {
+                    "sha": "1234567deadbeef",
+                    "commit": {"committer": {"date": "2026-06-09T12:00:00Z"}},
+                }
+            ]
+        if path == "/repos/user%2F..%2Fevil/repo%2Fwith%20spaces%3Fx%3D1%23frag/languages":
+            return {"Python": 100}
+        if path == "/search/issues":
+            return {"items": []}
+        if path == "/users/user%2F..%2Fevil":
+            return {"created_at": "2020-01-01T00:00:00Z"}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(collect, "_get", fake_get)
+    monkeypatch.setattr(collect, "_fetch_streak", lambda *_args: (1, 1))
+
+    state = fetch_state("user/../evil", "tok")
+
+    assert [c.name for c in state.cats] == ["repo/with spaces?x=1#frag"]
+    assert state.total_stars == 7
+
+    search_calls = [params for path, params in recorded if path == "/search/issues"]
+    assert len(search_calls) == 1
+    assert search_calls[0] == {
+        "q": "is:pr is:open is:public user:user/../evil",
+        "per_page": 30,
+    }
