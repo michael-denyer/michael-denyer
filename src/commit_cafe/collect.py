@@ -17,10 +17,11 @@ TRANSIENT_GRAPHQL_ERRORS = {"RESOURCE_LIMITS_EXCEEDED"}
 GRAPHQL_ATTEMPTS = 3
 GRAPHQL_BACKOFF_SECONDS = 2.0
 
-# An unbounded contributionsCollection spans a year, and resolving that many
-# contributionDays costs more than the Actions GITHUB_TOKEN is allowed to spend:
-# GitHub answers RESOURCE_LIMITS_EXCEEDED. Ask for a short window instead and
-# walk further back only while the streak is still running.
+# Query per-repository commit contributions so we can count only repositories
+# with confirmed PUBLIC visibility (avoiding private/internal contribution leaks
+# when rendered locally with a PAT that has read:user). Ask for a short window
+# and walk further back only while the streak is still running so we stay under
+# GitHub's GraphQL resource limits and the 100-node connection cap.
 CALENDAR_WINDOW_DAYS = 90
 CALENDAR_WINDOWS = 5
 
@@ -28,7 +29,18 @@ CONTRIB_QUERY = """
 query($login: String!, $from: DateTime!, $to: DateTime!) {
   user(login: $login) {
     contributionsCollection(from: $from, to: $to) {
-      contributionCalendar { weeks { contributionDays { date contributionCount } } }
+      commitContributionsByRepository(maxRepositories: 100) {
+        repository {
+          isPrivate
+          visibility
+        }
+        contributions(first: 100) {
+          nodes {
+            occurredAt
+            commitCount
+          }
+        }
+      }
     }
   }
 }
@@ -123,8 +135,28 @@ def _calendar_window(username: str, token: str, start: date, end: date) -> list[
         },
         token,
     )
-    weeks = payload["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
-    return [day for week in weeks for day in week["contributionDays"]]
+    repos = payload["data"]["user"]["contributionsCollection"]["commitContributionsByRepository"]
+    counts: dict[str, int] = {}
+    for entry in repos:
+        repo = entry.get("repository") or {}
+        if repo.get("isPrivate", True) or repo.get("visibility") != "PUBLIC":
+            continue
+        for node in (entry.get("contributions") or {}).get("nodes") or []:
+            day = (
+                datetime.fromisoformat(node["occurredAt"].replace("Z", "+00:00"))
+                .astimezone(UTC)
+                .date()
+                .isoformat()
+            )
+            counts[day] = counts.get(day, 0) + node["commitCount"]
+    span = (end - start).days + 1
+    return [
+        {
+            "date": (iso_date := (start + timedelta(days=i)).isoformat()),
+            "contributionCount": counts.get(iso_date, 0),
+        }
+        for i in range(span)
+    ]
 
 
 def _fetch_streak(username: str, token: str, today: date) -> tuple[int, int]:

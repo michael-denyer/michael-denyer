@@ -35,8 +35,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_OWNER: ${{ github.repository_owner }}
         run: |
-          uv sync --frozen --no-dev
-          uv run --frozen --no-dev commit-cafe render --username "$REPO_OWNER" --out dist --banner-templates images
+          uv sync --locked --no-dev
+          uv run --locked --no-dev commit-cafe render --username "$REPO_OWNER" --out dist --banner-templates images
 
       - name: Upload rendered SVGs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

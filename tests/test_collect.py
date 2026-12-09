@@ -77,15 +77,21 @@ def calendar(monkeypatch):
             end = date.fromisoformat(variables["to"][:10])
             windows.append((start, end))
             span = (end - start).days + 1
-            days = [
-                {"date": iso_date, "contributionCount": counts.get(iso_date, 0)}
+            nodes = [
+                {"occurredAt": f"{iso_date}T12:00:00Z", "commitCount": count}
                 for iso_date in ((start + timedelta(days=i)).isoformat() for i in range(span))
+                if (count := counts.get(iso_date, 0)) > 0
             ]
             return {
                 "data": {
                     "user": {
                         "contributionsCollection": {
-                            "contributionCalendar": {"weeks": [{"contributionDays": days}]}
+                            "commitContributionsByRepository": [
+                                {
+                                    "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                    "contributions": {"nodes": nodes},
+                                }
+                            ]
                         }
                     }
                 }
@@ -95,6 +101,79 @@ def calendar(monkeypatch):
         return windows
 
     return serve
+
+
+def test_fetch_streak_counts_only_confirmed_public_repos(monkeypatch):
+    assert "commitContributionsByRepository" in collect.CONTRIB_QUERY
+    assert "visibility" in collect.CONTRIB_QUERY
+    assert "isPrivate" in collect.CONTRIB_QUERY
+    assert "contributionCalendar" not in collect.CONTRIB_QUERY
+
+    def fake_graphql(query, variables, token):
+        return {
+            "data": {
+                "user": {
+                    "contributionsCollection": {
+                        "commitContributionsByRepository": [
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T10:00:00Z", "commitCount": 2},
+                                        {"occurredAt": f"{iso(1)}T10:00:00Z", "commitCount": 1},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T18:00:00Z", "commitCount": 3},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PRIVATE"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 50},
+                                        {"occurredAt": f"{iso(2)}T12:00:00Z", "commitCount": 50},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False, "visibility": "INTERNAL"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 40},
+                                        {"occurredAt": f"{iso(2)}T12:00:00Z", "commitCount": 40},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 30},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 20},
+                                    ]
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(collect, "_graphql", fake_graphql)
+    assert _fetch_streak("u", "tok", NOW.date()) == (2, 5)
 
 
 def test_fetch_streak_reads_one_window_when_the_streak_is_short(calendar):
@@ -155,28 +234,36 @@ def fake_api(monkeypatch):
         # calendar days must be anchored to the real today, not the fixed NOW
         real_today = datetime.now(UTC).date()
 
-        def real_day(offset: int, count: int) -> dict:
+        def real_node(offset: int, count: int) -> dict:
             return {
-                "date": (real_today - timedelta(days=offset)).isoformat(),
-                "contributionCount": count,
+                "occurredAt": f"{(real_today - timedelta(days=offset)).isoformat()}T12:00:00Z",
+                "commitCount": count,
             }
 
         return {
             "data": {
                 "user": {
                     "contributionsCollection": {
-                        "contributionCalendar": {
-                            # the leading zero stops the streak walk after one window
-                            "weeks": [
-                                {
-                                    "contributionDays": [
-                                        real_day(2, 0),
-                                        real_day(1, 2),
-                                        real_day(0, 3),
+                        "commitContributionsByRepository": [
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        real_node(1, 2),
+                                        real_node(0, 3),
                                     ]
-                                }
-                            ]
-                        }
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PRIVATE"},
+                                "contributions": {
+                                    "nodes": [
+                                        real_node(2, 9),
+                                        real_node(0, 9),
+                                    ]
+                                },
+                            },
+                        ]
                     }
                 }
             }
