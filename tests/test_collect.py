@@ -77,15 +77,21 @@ def calendar(monkeypatch):
             end = date.fromisoformat(variables["to"][:10])
             windows.append((start, end))
             span = (end - start).days + 1
-            days = [
-                {"date": iso_date, "contributionCount": counts.get(iso_date, 0)}
+            nodes = [
+                {"occurredAt": f"{iso_date}T12:00:00Z", "commitCount": count}
                 for iso_date in ((start + timedelta(days=i)).isoformat() for i in range(span))
+                if (count := counts.get(iso_date, 0)) > 0
             ]
             return {
                 "data": {
                     "user": {
                         "contributionsCollection": {
-                            "contributionCalendar": {"weeks": [{"contributionDays": days}]}
+                            "commitContributionsByRepository": [
+                                {
+                                    "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                    "contributions": {"nodes": nodes},
+                                }
+                            ]
                         }
                     }
                 }
@@ -95,6 +101,79 @@ def calendar(monkeypatch):
         return windows
 
     return serve
+
+
+def test_fetch_streak_counts_only_confirmed_public_repos(monkeypatch):
+    assert "commitContributionsByRepository" in collect.CONTRIB_QUERY
+    assert "visibility" in collect.CONTRIB_QUERY
+    assert "isPrivate" in collect.CONTRIB_QUERY
+    assert "contributionCalendar" not in collect.CONTRIB_QUERY
+
+    def fake_graphql(query, variables, token):
+        return {
+            "data": {
+                "user": {
+                    "contributionsCollection": {
+                        "commitContributionsByRepository": [
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T10:00:00Z", "commitCount": 2},
+                                        {"occurredAt": f"{iso(1)}T10:00:00Z", "commitCount": 1},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T18:00:00Z", "commitCount": 3},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PRIVATE"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 50},
+                                        {"occurredAt": f"{iso(2)}T12:00:00Z", "commitCount": 50},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False, "visibility": "INTERNAL"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 40},
+                                        {"occurredAt": f"{iso(2)}T12:00:00Z", "commitCount": 40},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 30},
+                                    ]
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": False},
+                                "contributions": {
+                                    "nodes": [
+                                        {"occurredAt": f"{iso(0)}T12:00:00Z", "commitCount": 20},
+                                    ]
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+
+    monkeypatch.setattr(collect, "_graphql", fake_graphql)
+    assert _fetch_streak("u", "tok", NOW.date()) == (2, 5)
 
 
 def test_fetch_streak_reads_one_window_when_the_streak_is_short(calendar):
@@ -155,28 +234,36 @@ def fake_api(monkeypatch):
         # calendar days must be anchored to the real today, not the fixed NOW
         real_today = datetime.now(UTC).date()
 
-        def real_day(offset: int, count: int) -> dict:
+        def real_node(offset: int, count: int) -> dict:
             return {
-                "date": (real_today - timedelta(days=offset)).isoformat(),
-                "contributionCount": count,
+                "occurredAt": f"{(real_today - timedelta(days=offset)).isoformat()}T12:00:00Z",
+                "commitCount": count,
             }
 
         return {
             "data": {
                 "user": {
                     "contributionsCollection": {
-                        "contributionCalendar": {
-                            # the leading zero stops the streak walk after one window
-                            "weeks": [
-                                {
-                                    "contributionDays": [
-                                        real_day(2, 0),
-                                        real_day(1, 2),
-                                        real_day(0, 3),
+                        "commitContributionsByRepository": [
+                            {
+                                "repository": {"isPrivate": False, "visibility": "PUBLIC"},
+                                "contributions": {
+                                    "nodes": [
+                                        real_node(1, 2),
+                                        real_node(0, 3),
                                     ]
-                                }
-                            ]
-                        }
+                                },
+                            },
+                            {
+                                "repository": {"isPrivate": True, "visibility": "PRIVATE"},
+                                "contributions": {
+                                    "nodes": [
+                                        real_node(2, 9),
+                                        real_node(0, 9),
+                                    ]
+                                },
+                            },
+                        ]
                     }
                 }
             }
@@ -198,3 +285,70 @@ def test_fetch_state_assembles_cafe_state(fake_api):
     assert 0.79 < state.top_languages[0][1] < 0.81
     assert state.streak_days == 2
     assert state.commits_today == 3
+
+
+def test_fetch_state_restricts_to_public_prs_and_repos_and_encodes_paths(monkeypatch):
+    recorded: list[tuple[str, dict | None]] = []
+
+    def fake_get(path, token, params=None):
+        recorded.append((path, params))
+        if path == "/users/user%2F..%2Fevil/repos":
+            return [
+                {
+                    "name": "repo/with spaces?x=1#frag",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "public",
+                    "stargazers_count": 7,
+                },
+                {
+                    "name": "secret-private-flag",
+                    "fork": False,
+                    "private": True,
+                    "visibility": "public",
+                    "stargazers_count": 100,
+                },
+                {
+                    "name": "secret-internal-visibility",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "internal",
+                    "stargazers_count": 200,
+                },
+                {
+                    "name": "secret-private-visibility",
+                    "fork": False,
+                    "private": False,
+                    "visibility": "private",
+                    "stargazers_count": 300,
+                },
+            ]
+        if path == "/repos/user%2F..%2Fevil/repo%2Fwith%20spaces%3Fx%3D1%23frag/commits":
+            return [
+                {
+                    "sha": "1234567deadbeef",
+                    "commit": {"committer": {"date": "2026-06-09T12:00:00Z"}},
+                }
+            ]
+        if path == "/repos/user%2F..%2Fevil/repo%2Fwith%20spaces%3Fx%3D1%23frag/languages":
+            return {"Python": 100}
+        if path == "/search/issues":
+            return {"items": []}
+        if path == "/users/user%2F..%2Fevil":
+            return {"created_at": "2020-01-01T00:00:00Z"}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(collect, "_get", fake_get)
+    monkeypatch.setattr(collect, "_fetch_streak", lambda *_args: (1, 1))
+
+    state = fetch_state("user/../evil", "tok")
+
+    assert [c.name for c in state.cats] == ["repo/with spaces?x=1#frag"]
+    assert state.total_stars == 7
+
+    search_calls = [params for path, params in recorded if path == "/search/issues"]
+    assert len(search_calls) == 1
+    assert search_calls[0] == {
+        "q": "is:pr is:open is:public user:user/../evil",
+        "per_page": 30,
+    }

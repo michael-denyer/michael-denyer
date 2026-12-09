@@ -3,6 +3,7 @@
 import time
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -16,10 +17,11 @@ TRANSIENT_GRAPHQL_ERRORS = {"RESOURCE_LIMITS_EXCEEDED"}
 GRAPHQL_ATTEMPTS = 3
 GRAPHQL_BACKOFF_SECONDS = 2.0
 
-# An unbounded contributionsCollection spans a year, and resolving that many
-# contributionDays costs more than the Actions GITHUB_TOKEN is allowed to spend:
-# GitHub answers RESOURCE_LIMITS_EXCEEDED. Ask for a short window instead and
-# walk further back only while the streak is still running.
+# Query per-repository commit contributions so we can count only repositories
+# with confirmed PUBLIC visibility (avoiding private/internal contribution leaks
+# when rendered locally with a PAT that has read:user). Ask for a short window
+# and walk further back only while the streak is still running so we stay under
+# GitHub's GraphQL resource limits and the 100-node connection cap.
 CALENDAR_WINDOW_DAYS = 90
 CALENDAR_WINDOWS = 5
 
@@ -27,7 +29,18 @@ CONTRIB_QUERY = """
 query($login: String!, $from: DateTime!, $to: DateTime!) {
   user(login: $login) {
     contributionsCollection(from: $from, to: $to) {
-      contributionCalendar { weeks { contributionDays { date contributionCount } } }
+      commitContributionsByRepository(maxRepositories: 100) {
+        repository {
+          isPrivate
+          visibility
+        }
+        contributions(first: 100) {
+          nodes {
+            occurredAt
+            commitCount
+          }
+        }
+      }
     }
   }
 }
@@ -122,8 +135,28 @@ def _calendar_window(username: str, token: str, start: date, end: date) -> list[
         },
         token,
     )
-    weeks = payload["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
-    return [day for week in weeks for day in week["contributionDays"]]
+    repos = payload["data"]["user"]["contributionsCollection"]["commitContributionsByRepository"]
+    counts: dict[str, int] = {}
+    for entry in repos:
+        repo = entry.get("repository") or {}
+        if repo.get("isPrivate", True) or repo.get("visibility") != "PUBLIC":
+            continue
+        for node in (entry.get("contributions") or {}).get("nodes") or []:
+            day = (
+                datetime.fromisoformat(node["occurredAt"].replace("Z", "+00:00"))
+                .astimezone(UTC)
+                .date()
+                .isoformat()
+            )
+            counts[day] = counts.get(day, 0) + node["commitCount"]
+    span = (end - start).days + 1
+    return [
+        {
+            "date": (iso_date := (start + timedelta(days=i)).isoformat()),
+            "contributionCount": counts.get(iso_date, 0),
+        }
+        for i in range(span)
+    ]
 
 
 def _fetch_streak(username: str, token: str, today: date) -> tuple[int, int]:
@@ -163,14 +196,20 @@ def fetch_state(username: str, token: str) -> CafeState:
         Populated CafeState ready for rendering.
     """
     now = datetime.now(UTC)
-    repos = _get(f"/users/{username}/repos", token, params={"sort": "pushed", "per_page": 100})
-    public = [r for r in repos if not r["fork"] and not r["private"]]
+    quoted_user = quote(username, safe="")
+    repos = _get(f"/users/{quoted_user}/repos", token, params={"sort": "pushed", "per_page": 100})
+    public = [
+        r
+        for r in repos
+        if not r["fork"] and not r.get("private", False) and r.get("visibility") in (None, "public")
+    ]
     roster = public[:ROSTER_SIZE]
 
     cats: list[RepoCat] = []
     lang_totals: dict[str, int] = {}
     for repo in roster:
-        commits = _get(f"/repos/{username}/{repo['name']}/commits", token, params={"per_page": 1})
+        quoted_repo = quote(repo["name"], safe="")
+        commits = _get(f"/repos/{quoted_user}/{quoted_repo}/commits", token, params={"per_page": 1})
         if not commits:
             raise RuntimeError(f"repo {repo['name']} has no commits; cannot place it in the cafe")
         committed = datetime.fromisoformat(
@@ -184,7 +223,7 @@ def fetch_state(username: str, token: str) -> CafeState:
                 last_commit_age_hours=(now - committed).total_seconds() / 3600,
             )
         )
-        for lang, size in _get(f"/repos/{username}/{repo['name']}/languages", token).items():
+        for lang, size in _get(f"/repos/{quoted_user}/{quoted_repo}/languages", token).items():
             lang_totals[lang] = lang_totals.get(lang, 0) + size
 
     total = sum(lang_totals.values()) or 1
@@ -194,7 +233,9 @@ def fetch_state(username: str, token: str) -> CafeState:
     )[:5]
 
     search = _get(
-        "/search/issues", token, params={"q": f"is:pr is:open user:{username}", "per_page": 30}
+        "/search/issues",
+        token,
+        params={"q": f"is:pr is:open is:public user:{username}", "per_page": 30},
     )
     open_prs = [
         PrInfo(number=item["number"], repo=item["repository_url"].rsplit("/", 1)[-1])
@@ -203,7 +244,7 @@ def fetch_state(username: str, token: str) -> CafeState:
 
     streak_days, commits_today = _fetch_streak(username, token, now.date())
 
-    user = _get(f"/users/{username}", token)
+    user = _get(f"/users/{quoted_user}", token)
     state = CafeState(
         username=username,
         cats=cats,
