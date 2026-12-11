@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 
 import commit_cafe.collect as collect
@@ -62,6 +63,41 @@ def test_graphql_gives_up_after_repeated_transient_errors(graphql_responses):
 def test_graphql_does_not_retry_other_errors(graphql_responses):
     graphql_responses(FATAL_ERROR)  # a second response would raise IndexError
     with pytest.raises(RuntimeError, match="NOT_FOUND"):
+        _graphql("q", {}, "tok")
+
+
+@pytest.fixture
+def http_responses(monkeypatch):
+    """Queue raw HTTP responses for the GraphQL POST, with sleeping stubbed out."""
+
+    def queue(*responses):
+        calls = [
+            httpx.Response(status, json=body, request=httpx.Request("POST", "https://x"))
+            for status, body in responses
+        ]
+        monkeypatch.setattr(collect.httpx, "post", lambda *_, **__: calls.pop(0))
+        return calls
+
+    monkeypatch.setattr(collect.time, "sleep", lambda _: None)
+    return queue
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_graphql_retries_gateway_errors(http_responses, status):
+    remaining = http_responses((status, {}), (200, {"data": {"ok": True}}))
+    assert _graphql("q", {}, "tok") == {"data": {"ok": True}}
+    assert remaining == []
+
+
+def test_graphql_gives_up_after_repeated_gateway_errors(http_responses):
+    http_responses(*[(504, {})] * collect.GRAPHQL_ATTEMPTS)
+    with pytest.raises(RuntimeError, match="504"):
+        _graphql("q", {}, "tok")
+
+
+def test_graphql_does_not_retry_client_errors(http_responses):
+    http_responses((401, {}))  # a second response would raise IndexError
+    with pytest.raises(httpx.HTTPStatusError, match="401"):
         _graphql("q", {}, "tok")
 
 
