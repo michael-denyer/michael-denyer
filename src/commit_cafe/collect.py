@@ -13,7 +13,9 @@ from commit_cafe.state import CafeState, PrInfo, RepoCat
 API = "https://api.github.com"
 ROSTER_SIZE = 5
 
-TRANSIENT_GRAPHQL_ERRORS = {"RESOURCE_LIMITS_EXCEEDED"}
+GATEWAY_ERROR = "GATEWAY_ERROR"
+GATEWAY_STATUSES = {502, 503, 504}
+TRANSIENT_GRAPHQL_ERRORS = {"RESOURCE_LIMITS_EXCEEDED", GATEWAY_ERROR}
 GRAPHQL_ATTEMPTS = 3
 GRAPHQL_BACKOFF_SECONDS = 2.0
 
@@ -64,6 +66,10 @@ def _post_graphql(query: str, variables: dict[str, Any], token: str) -> dict[str
         json={"query": query, "variables": variables},
         timeout=30,
     )
+    # GitHub answers a query that overruns its server-side timeout with a 504
+    # and no GraphQL body; surface it as an error _graphql knows to retry.
+    if response.status_code in GATEWAY_STATUSES:
+        return {"errors": [{"type": GATEWAY_ERROR, "message": f"HTTP {response.status_code}"}]}
     response.raise_for_status()
     return response.json()
 
@@ -73,7 +79,7 @@ def _is_transient(errors: list[dict[str, Any]] | None) -> bool:
 
 
 def _graphql(query: str, variables: dict[str, Any], token: str) -> dict[str, Any]:
-    """POST a GraphQL query, retrying GitHub's transient resource-limit errors.
+    """POST a GraphQL query, retrying GitHub's resource-limit and gateway errors.
 
     Args:
         query: GraphQL document.
