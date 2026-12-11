@@ -66,8 +66,8 @@ def _post_graphql(query: str, variables: dict[str, Any], token: str) -> dict[str
         json={"query": query, "variables": variables},
         timeout=30,
     )
-    # GitHub answers a query that overruns its server-side timeout with a 504
-    # and no GraphQL body; surface it as an error _graphql knows to retry.
+    # A gateway error carries no usable GraphQL payload (GitHub sends a 504 when
+    # a query overruns its server-side timeout); surface it as one to retry.
     if response.status_code in GATEWAY_STATUSES:
         return {"errors": [{"type": GATEWAY_ERROR, "message": f"HTTP {response.status_code}"}]}
     response.raise_for_status()
