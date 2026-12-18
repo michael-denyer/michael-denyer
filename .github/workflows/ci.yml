@@ -40,5 +40,33 @@ jobs:
       - name: Ruff format check
         run: uv run --locked ruff format --check
 
+      - name: Type check
+        run: uv run --locked ty check
+
+      # Coverage floor: 97% measured line coverage in CI, rounded down. Kept out of addopts so
+      # local subset runs pass.
       - name: Run tests
-        run: uv run --locked pytest
+        run: uv run --locked pytest --cov-fail-under=97
+
+  # actionlint and markdownlint from .pre-commit-config.yaml. gitleaks.yml scans commit ranges,
+  # so the staged-diff gitleaks hook is skipped here.
+  hooks:
+    name: Hooks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      SKIP: gitleaks
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # actionlint runs the shellcheck on PATH over every `run:` block, so its version is pinned too.
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: prek@0.6.0,shellcheck@0.11.0
+
+      - name: prek
+        run: prek run --all-files --show-diff-on-failure
