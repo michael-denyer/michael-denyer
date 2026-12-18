@@ -1,0 +1,6 @@
+config:
+  # The profile README lays itself out in HTML, so it opens with a banner, not a heading,
+  # and its tags and image lines run long.
+  MD013: false
+  MD033: false
+  MD041: false
