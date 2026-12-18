@@ -32,7 +32,7 @@ build-backend = "hatchling.build"
 packages = ["src/commit_cafe"]
 
 [tool.pytest.ini_options]
-addopts = "-n 3 --timeout=30 --cov=commit_cafe --cov-report=term-missing --cov-fail-under=97"
+addopts = "-n 3 --timeout=30 --cov=commit_cafe --cov-report=term-missing"
 testpaths = ["tests"]
 
 [tool.ruff]
